@@ -9,6 +9,17 @@ Actions:
   report          Organisations, their members and account totals. E-mail
                   addresses are masked (j***@example.org) — the log is the
                   audience, not the inbox.
+  create-org      Create an approved organisation without an owner — the
+                  state a super admin's creation in the app leaves. For the
+                  case the app cannot serve: the person who should set it up
+                  already owns another organisation (a user owns at most
+                  one). Members are attached afterwards with add-member and
+                  provision-user; an owner can be assigned in the app.
+                  Idempotent on slug + name.
+  add-member      Attach an existing account to an organisation by username,
+                  or change its role and kind (member | guest) there. A guest
+                  is an external participant: never admin, never the owner.
+                  No mail, no reset link.
   provision-user  Create (or complete) an account and attach it to an
                   existing organisation. The account is approved and its
                   e-mail marked verified; its password is an unusable random
@@ -60,7 +71,9 @@ ROOT = Path.cwd() if _source.name.startswith("<") else _source.resolve().parent.
 sys.path.insert(0, str(ROOT))
 
 from app.models import (  # noqa: E402
+    MEMBERSHIP_KINDS,
     ORG_ROLES,
+    ORG_TYPES,
     EmailMessage,
     Organisation,
     OrgMembership,
@@ -75,6 +88,7 @@ from app.routers.auth import (  # noqa: E402
     normalise_handle,
     slugify_handle,
 )
+from app.routers.orgs import SLUG_RE  # noqa: E402
 
 PROVISION_RESET_TTL = timedelta(days=7)
 _hasher = PasswordHasher()
@@ -257,6 +271,91 @@ def reset_link(db: Session, handle: str, origin: str = "") -> str:
     return f"{origin.rstrip('/')}/reset?token={raw}"
 
 
+def create_org(db: Session, *, slug: str, name: str, org_type: str = "") -> dict[str, object]:
+    """An approved organisation with no owner and no members. The same rules
+    as POST /orgs: slug shape, unique slug, unique name, known type."""
+    slug = slug.strip().lower()
+    name = name.strip()
+    org_type = org_type.strip()
+    if not SLUG_RE.match(slug):
+        raise SystemExit(f"Ogiltig slug {slug!r}; använd a–z, siffror och bindestreck.")
+    if len(name) < 2:
+        raise SystemExit("Organisationens namn behöver minst två tecken.")
+    if org_type and org_type not in ORG_TYPES:
+        raise SystemExit(f"Ogiltig typ {org_type!r}; välj bland {', '.join(ORG_TYPES)}.")
+    existing = db.scalar(select(Organisation).where(Organisation.slug == slug))
+    if existing is not None:
+        if existing.name != name:
+            raise SystemExit(f"Sluggen {slug!r} tillhör redan organisationen {existing.name!r}.")
+        return {"slug": slug, "name": name, "org_type": existing.org_type, "created": False}
+    if db.scalar(select(Organisation).where(Organisation.name == name)) is not None:
+        raise SystemExit(f"Det finns redan en organisation som heter {name!r}.")
+    db.add(Organisation(slug=slug, name=name, is_approved=True, org_type=org_type or None))
+    db.commit()
+    return {"slug": slug, "name": name, "org_type": org_type or None, "created": True}
+
+
+def _attach(db: Session, user: User, org: Organisation, role: str, kind: str = "member") -> bool:
+    """Give the account the role and kind in the organisation; True if the
+    membership is new. A super admin never holds memberships (G1), and a
+    guest is never admin or the owner. Only the active membership counts: an
+    ended one stays as history and a fresh row is added, as when an admin
+    invites the person again in the app."""
+    if role not in ORG_ROLES:
+        raise SystemExit(f"Ogiltig roll {role!r}; välj bland {', '.join(ORG_ROLES)}.")
+    if kind not in MEMBERSHIP_KINDS:
+        raise SystemExit(f"Ogiltig typ {kind!r}; välj bland {', '.join(MEMBERSHIP_KINDS)}.")
+    if user.is_super_admin:
+        raise SystemExit("Ett superadmin-konto kan inte vara medlem i en organisation.")
+    if kind == "guest" and role == "admin":
+        raise SystemExit("En gäst kan inte vara admin; välj typen member eller en annan roll.")
+    if kind == "guest" and org.owner_user_id == user.id:
+        raise SystemExit("Organisationens ägare kan inte vara gäst.")
+    membership = db.scalar(
+        select(OrgMembership).where(
+            OrgMembership.user_id == user.id,
+            OrgMembership.organisation_id == org.id,
+            OrgMembership.ended_at.is_(None),
+        )
+    )
+    if membership is None:
+        db.add(
+            OrgMembership(
+                user_id=user.id,
+                organisation_id=org.id,
+                role=role,
+                kind=kind,
+                is_public=True,
+            )
+        )
+        return True
+    membership.role = role
+    membership.kind = kind
+    return False
+
+
+def add_member(
+    db: Session, *, handle: str, org_slug: str, role: str = "editor", kind: str = "member"
+) -> dict[str, object]:
+    user = db.scalar(select(User).where(User.handle == normalise_handle(handle)))
+    if user is None:
+        raise SystemExit(f"Kontot {handle!r} finns inte.")
+    if not user.is_active:
+        raise SystemExit(f"Kontot {handle!r} är avstängt — aktivera det först.")
+    org = db.scalar(select(Organisation).where(Organisation.slug == org_slug.strip().lower()))
+    if org is None:
+        raise SystemExit(f"Organisationen {org_slug!r} finns inte.")
+    created = _attach(db, user, org, role, kind)
+    db.commit()
+    return {
+        "handle": user.handle,
+        "org": org.slug,
+        "role": role,
+        "kind": kind,
+        "membership_created": created,
+    }
+
+
 def provision_user(
     db: Session,
     *,
@@ -278,7 +377,7 @@ def provision_user(
         raise SystemExit("Visningsnamnet behöver minst två tecken.")
     org = db.scalar(select(Organisation).where(Organisation.slug == org_slug.strip().lower()))
     if org is None:
-        raise SystemExit(f"Organisationen {org_slug!r} finns inte — skapa den i appen först.")
+        raise SystemExit(f"Organisationen {org_slug!r} finns inte — skapa den först.")
 
     wanted_handle = normalise_handle(handle) if handle.strip() else slugify_handle(display_name)
     created = False
@@ -315,24 +414,7 @@ def provision_user(
     if not user.affiliation:
         user.affiliation = org.name
 
-    membership = db.scalar(
-        select(OrgMembership).where(
-            OrgMembership.user_id == user.id, OrgMembership.organisation_id == org.id
-        )
-    )
-    membership_created = membership is None
-    if membership is None:
-        db.add(
-            OrgMembership(
-                user_id=user.id,
-                organisation_id=org.id,
-                role=role,
-                kind="member",
-                is_public=True,
-            )
-        )
-    elif membership.role != role:
-        membership.role = role
+    membership_created = _attach(db, user, org, role)
     if owner:
         org.owner_user_id = user.id
     db.commit()
@@ -360,6 +442,15 @@ def main(argv: list[str] | None = None) -> None:
     )
     sub = ap.add_subparsers(dest="action", required=True)
     sub.add_parser("report")
+    c = sub.add_parser("create-org")
+    c.add_argument("--org", default="")
+    c.add_argument("--org-name", dest="org_name", default="")
+    c.add_argument("--org-type", dest="org_type", default="")
+    m = sub.add_parser("add-member")
+    m.add_argument("--handle", default="")
+    m.add_argument("--org", default="")
+    m.add_argument("--role", default="")
+    m.add_argument("--kind", default="")
     p = sub.add_parser("provision-user")
     p.add_argument("--display-name", dest="display_name", default="")
     p.add_argument("--email", default="")
@@ -380,6 +471,31 @@ def main(argv: list[str] | None = None) -> None:
     with SessionLocal() as db:
         if args.action == "report":
             print(report(db))
+        elif args.action == "create-org":
+            made = create_org(
+                db,
+                slug=_arg(args, "org"),
+                name=_arg(args, "org_name"),
+                org_type=_arg(args, "org_type"),
+            )
+            verb = "skapad, godkänd och utan ägare" if made["created"] else "fanns redan"
+            print(
+                f"Organisation {made['slug']} ({made['name']}, typ {made['org_type'] or '–'}): "
+                f"{verb}"
+            )
+        elif args.action == "add-member":
+            added = add_member(
+                db,
+                handle=_arg(args, "handle"),
+                org_slug=_arg(args, "org"),
+                role=_arg(args, "role", "editor"),
+                kind=_arg(args, "kind", "member"),
+            )
+            verb = "nytt medlemskap" if added["membership_created"] else "var redan medlem"
+            print(
+                f"Konto {added['handle']}: {added['role']}/{added['kind']} "
+                f"i {added['org']} ({verb})"
+            )
         elif args.action == "provision-user":
             result = provision_user(
                 db,

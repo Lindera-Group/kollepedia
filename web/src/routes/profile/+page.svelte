@@ -2,10 +2,11 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import Icon from '$lib/icons/Icon.svelte';
   /** Min profil (iteration 4): identity card, email with verification state,
-   * password change. Email is set/changed via POST /auth/email which sends a
+   * password change, personal API keys ($lib/auth/ApiKeys.svelte). Email is set/changed via POST /auth/email which sends a
    * verification link — during testing all email stays in the admin outbox. */
   import { api, changePassword, night4, type AuthUser } from '$lib/api';
   import { errorMessage } from '$lib/errors';
+  import ApiKeys from '$lib/auth/ApiKeys.svelte';
   import { PASSWORD_MIN_LENGTH, validateNewPassword } from '$lib/auth/password';
   import { t } from '$lib/i18n.svelte';
   import { currentUser } from '$lib/user.svelte';
@@ -47,6 +48,7 @@
   });
 
   // ── Public presentation (bio + URL, shown on the author page) ──
+  let nameInput = $state('');
   let bioInput = $state('');
   let urlInput = $state('');
   let presBusy = $state(false);
@@ -57,6 +59,7 @@
   $effect(() => {
     if (me && !presSeeded) {
       presSeeded = true;
+      nameInput = me.display_name;
       bioInput = me.bio ?? '';
       urlInput = me.web_url ?? '';
     }
@@ -68,8 +71,15 @@
     presSaved = false;
     presBusy = true;
     try {
-      const updated = await api.patchMe({ bio: bioInput.trim(), web_url: urlInput.trim() });
+      const updated = await api.patchMe({
+        display_name: nameInput.trim(),
+        bio: bioInput.trim(),
+        web_url: urlInput.trim()
+      });
       me = { ...me, ...updated } as MeOut;
+      // The header's account chip shows the same name.
+      currentUser.display_name = updated.display_name;
+      nameInput = updated.display_name;
       presSaved = true;
     } catch (e) {
       presError = t('profile.pres_error', {
@@ -79,6 +89,10 @@
       presBusy = false;
     }
   }
+
+  // Changing the password or the address revokes every API key on the
+  // server; bumping the epoch makes the key section load its list again.
+  let keysEpoch = $state(0);
 
   // ── Email ──
   let emailInput = $state('');
@@ -101,6 +115,7 @@
       if (me) me = { ...me, email, email_verified: false };
       emailInput = '';
       emailSent = true;
+      keysEpoch += 1;
     } catch (e) {
       emailError = t('profile.email_error', {
         error: errorMessage(e)
@@ -135,6 +150,7 @@
       pwNew = '';
       pwConfirm = '';
       pwChanged = true;
+      keysEpoch += 1;
     } catch (e) {
       pwError = t('profile.pw_error', { error: errorMessage(e) });
     } finally {
@@ -223,6 +239,20 @@
         <p class="fine pres-hint">{t('profile.pres_hint')}</p>
         <form onsubmit={submitPresentation} aria-label={t('profile.pres_h2')}>
           <div class="field">
+            <label for="profile-name">{t('profile.name_label')}</label>
+            <input
+              id="profile-name"
+              class="input"
+              type="text"
+              bind:value={nameInput}
+              minlength="2"
+              maxlength="200"
+              required
+              autocomplete="name"
+              disabled={presBusy}
+            />
+          </div>
+          <div class="field">
             <label for="profile-bio">{t('profile.bio_label')}</label>
             <textarea
               id="profile-bio"
@@ -247,7 +277,11 @@
           </div>
           {#if presError}<p class="error" role="alert">{presError}</p>{/if}
           {#if presSaved}<p class="success" role="status">{t('profile.pres_saved')}</p>{/if}
-          <button type="submit" class="btn btn-primary" disabled={presBusy}>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            disabled={presBusy || nameInput.trim().length < 2}
+          >
             {presBusy ? t('common.saving') : t('profile.pres_save')}
           </button>
         </form>
@@ -351,6 +385,11 @@
           </div>
         </form>
       </section>
+
+      <!-- ── API keys ── -->
+      {#key keysEpoch}
+        <ApiKeys superAdmin={me.is_super_admin} />
+      {/key}
     {/if}
   {/if}
 </div>

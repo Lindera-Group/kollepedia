@@ -594,3 +594,25 @@ def test_status_filter_on_concepts_list(client, collection):
     combo = client.get("/api/v1/concepts", params={"status": "draft,deprecated"}).json()
     assert sorted(i["canonical_form"] for i in combo["items"]) == ["utfasat", "utkastet"]
     assert combo["total"] == 2
+
+
+def test_display_name_can_be_changed_but_not_blanked(client, db) -> None:
+    headers = {"X-User": "anna"}
+    assert client.get("/api/v1/auth/me", headers=headers).json()["display_name"] == "anna"
+
+    resp = client.patch(
+        "/api/v1/auth/me", json={"display_name": "  Anna Ström  "}, headers=headers
+    )
+    assert resp.status_code == 200 and resp.json()["display_name"] == "Anna Ström"
+    # The handle is the account's identity and stays.
+    assert resp.json()["handle"] == "anna"
+
+    for blank in ("   ", "A"):
+        resp = client.patch("/api/v1/auth/me", json={"display_name": blank}, headers=headers)
+        assert resp.status_code == 422, blank
+        assert resp.json()["detail"]["code"] == "display_name_too_short"
+    assert client.get("/api/v1/auth/me", headers=headers).json()["display_name"] == "Anna Ström"
+
+    # Other fields are still patched on their own.
+    resp = client.patch("/api/v1/auth/me", json={"bio": "Terminolog."}, headers=headers)
+    assert resp.status_code == 200 and resp.json()["display_name"] == "Anna Ström"

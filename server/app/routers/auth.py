@@ -42,8 +42,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from .. import api_keys, ratelimit
 from .. import email as email_service
-from .. import ratelimit
 from ..db import get_db
 from ..deps import create_token, dev_auth_enabled, require_user
 from ..errors import api_error
@@ -108,6 +108,9 @@ def issue_refresh_cookie(db: Session, user: User, response: Response) -> None:
 
 
 def revoke_all_refresh_tokens(db: Session, user_id: str) -> int:
+    """Sign the account out everywhere: every live refresh token and every
+    personal API key (a key is another device signed in as the user)."""
+    api_keys.revoke_all(db, user_id)
     return (
         db.query(RefreshToken)
         .filter(RefreshToken.user_id == user_id, RefreshToken.revoked.is_(False))
@@ -118,7 +121,9 @@ def revoke_all_refresh_tokens(db: Session, user_id: str) -> int:
 def revoke_other_refresh_tokens(db: Session, user_id: str, request: Request) -> int:
     """Revoke every live refresh token except the one this browser presents
     in its cookie (if any). Used when credentials change: other devices —
-    including a thief's — must log in again, the acting session stays."""
+    including a thief's — must log in again, the acting session stays.
+    Personal API keys are such other devices, so all of them are revoked."""
+    api_keys.revoke_all(db, user_id)
     query = db.query(RefreshToken).filter(
         RefreshToken.user_id == user_id, RefreshToken.revoked.is_(False)
     )
@@ -689,8 +694,13 @@ def patch_me(
 ) -> AuthUserOut:
     """Individual profile fields (bio + URL etc.). Empty string clears."""
     data = payload.model_dump(exclude_unset=True)
-    if "display_name" in data and data["display_name"]:
-        user.display_name = data["display_name"].strip()
+    if "display_name" in data and data["display_name"] is not None:
+        display_name = data["display_name"].strip()
+        if len(display_name) < 2:
+            raise api_error(
+                422, "display_name_too_short", "The display name needs at least two characters."
+            )
+        user.display_name = display_name
     if "affiliation" in data:
         user.affiliation = (data["affiliation"] or "").strip() or None
     if "bio" in data:

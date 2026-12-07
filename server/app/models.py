@@ -255,6 +255,32 @@ class ResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
+class ApiKey(Base):
+    """A personal API key. It lets its owner's tools work over MCP with the
+    owner's own rights (app/api_keys.py): `scope` 'read' reads what the
+    owner may read, 'write' also writes where the owner may edit. Only the
+    SHA-256 hash is stored; the raw key is shown once, when it is made.
+    `prefix` is the first few characters, kept so the owner can tell keys
+    apart. Revoked keys are stamped, never deleted. The table comes from
+    startup create_all; `scope` was added by migration 020."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    scope: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="read", server_default="read"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class ActivationToken(Base):
     """One-time author-activation token (2026-08-13; new table, so startup
     create_all covers the schema — no ALTER migration needed): a super admin

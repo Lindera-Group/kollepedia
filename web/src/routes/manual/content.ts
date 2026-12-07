@@ -842,6 +842,11 @@ export const manual: Record<Lang, ManualContent> = {
         </p>
         <ul>
           <li>
+            <strong>Publik presentation.</strong> Här byter du visningsnamn, det namn som
+            står vid dina bidrag, och skriver en kort bio och en webbadress till din
+            författarsida. Användarnamnet ändras inte.
+          </li>
+          <li>
             <strong>E-post.</strong> Ange eller byt e-postadress; adressen visas med sin
             verifieringsstatus (<em>verifierad</em> / <em>ej verifierad</em>). Varje
             ändring utlöser ett nytt verifieringsbrev – se
@@ -850,6 +855,20 @@ export const manual: Record<Lang, ManualContent> = {
           <li>
             <strong>Byt lösenord.</strong> Ange nuvarande och nytt lösenord (minst 12
             tecken). Bytet gäller direkt vid nästa inloggning.
+          </li>
+          <li>
+            <strong>API-nycklar.</strong> En nyckel låter dina egna verktyg arbeta i
+            Kollepedia över MCP med dina rättigheter. Ge nyckeln ett namn som säger var den
+            används och välj <strong>Skapa nyckel</strong>. En nyckel kan bara läsa, om du
+            inte kryssar i <strong>Nyckeln får också skriva</strong>: då kan verktyget
+            dessutom skapa begrepp och spara nya versioner i ditt namn, där du får
+            redigera. Valet görs när nyckeln skapas och kan inte ändras efteråt. Nyckeln
+            visas en enda gång, så kopiera den direkt. Efteråt ser du namnet, de första
+            tecknen, om nyckeln läser eller läser och skriver, och när den senast
+            användes. <strong>Återkalla</strong> stänger en nyckel omedelbart. Byter du lösenord eller e-postadress återkallas alla dina
+            nycklar, precis som andra enheter loggas ut. Du kan ha tio nycklar
+            samtidigt. Se
+            <a href="#mcp">För utvecklare &amp; agenter</a>.
           </li>
         </ul>`
       },
@@ -930,15 +949,50 @@ export const manual: Record<Lang, ManualContent> = {
           samma spårbarhet som människor.
         </p>
         <p>
-          <strong>MCP-servern</strong> låter AI-agenter (t.ex. Claude) läsa och söka i
-          begreppen via Model Context Protocol. Den publika ändpunkten
-          <code>https://kollepedia.se/mcp</code> kräver inget konto och ser samma innehåll
+          <strong>MCP-servern</strong> låter AI-agenter (t.ex. Claude) läsa, söka och
+          skriva i begreppen via Model Context Protocol. Ändpunkten
+          <code>https://kollepedia.se/mcp</code> kräver inget konto och ser då samma innehåll
           som en anonym besökare. Verktygen är <code>list_collections</code>,
           <code>get_collection</code>, <code>search_concepts</code>,
           <code>get_concept</code> och <code>get_concept_history</code>; samlingar utan
           vidarespridningsrätt är sökbara men märks som icke exporterbara.
           <code>search_concepts</code> ger träffarna i samma ordning som sökfältet på
-          sajten. Inloggad åtkomst med skrivningar kommer i ett senare steg.
+          sajten. Utan nyckel är allt skrivskyddat.
+        </p>
+        <p>
+          <strong>Med en personlig API-nyckel</strong> läser agenten som du: utöver det
+          publika även organisationsinterna samlingar där du är medlem och dina privata
+          sandlådor. Nyckeln skapar du under <a href="#profil">Min profil</a> och skickar
+          som <code>Authorization: Bearer</code>. Rättigheterna läses av vid varje anrop,
+          så ett avslutat medlemskap eller en återkallad nyckel gäller direkt. Varje
+          samling anger sin synlighet i svaret (<code>visibility</code>:
+          <code>public</code>, <code>org_private</code> eller <code>private</code>). En
+          okänd eller återkallad nyckel nekas med 401 i stället för att läsas som
+          anonym. Superadmin-konton har inga nycklar.
+        </p>
+        <p>
+          <strong>Med en nyckel som får skriva</strong> kan agenten också spara. Tre
+          verktyg tillkommer: <code>create_concept</code> skapar ett nytt begrepp i en
+          samling, <code>revise_concept</code> sparar en ny version av ett begrepp och
+          <code>synthesize_concept</code> sparar en ny version som väger samman flera
+          versioner och antecknar varje källa i historiken. Källorna kan vara andra
+          versioner av samma begrepp eller versioner av andra begrepp som du får läsa,
+          till exempel samma term i en annan samling. Agenten skriver bara där du själv
+          får redigera på sajten, och en låst eller arkiverad samling tar inte emot
+          några ändringar.
+        </p>
+        <p>
+          <strong>Du står som upphovsperson</strong> för det agenten sparar, och
+          versionen märks <em>AI-genererad</em> med modellens namn på begreppssidan, i
+          historiken och i versionslistan. Varje ändring blir en ny version; inget
+          skrivs över, och en tidigare version kan alltid lyftas fram igen i historiken.
+          Nya versioner sparas som <em>utkast</em> om agenten inte uttryckligen anger
+          <em>föreslagen</em>, och en ändring kräver en motivering som visas i
+          historiken. Har någon annan sparat sedan agenten läste begreppet nekas
+          ändringen, så att ingens arbete skrivs över. Agenten sparar direkt när den
+          anropar verktyget: granskningen gör du i din AI-klient, som normalt frågar
+          innan den skriver, eller efteråt i historiken. Att skapa samlingar, grena,
+          lägga ändringsförslag och fastställa görs på sajten.
         </p>
         <p>
           Verktygen hanterar båda språken. Ett begrepp på svenska och dess motsvarighet
@@ -953,6 +1007,8 @@ export const manual: Record<Lang, ManualContent> = {
           servern:
         </p>
         <pre class="ui" tabindex="0" role="region" aria-label="Kommandorad för MCP-registrering"><code>claude mcp add --transport http kollepedia https://kollepedia.se/mcp</code></pre>
+        <p>Med nyckel:</p>
+        <pre class="ui" tabindex="0" role="region" aria-label="Kommandorad för MCP-registrering med API-nyckel"><code>claude mcp add --transport http kollepedia https://kollepedia.se/mcp --header "Authorization: Bearer kp_…"</code></pre>
         <p>
           <strong>REST-API:t</strong> ligger under <code>/api/v1</code>: läsning är öppen
           (publika samlingar), skrivning kräver identitet – Bearer-token från
@@ -1819,6 +1875,11 @@ export const manual: Record<Lang, ManualContent> = {
         </p>
         <ul>
           <li>
+            <strong>Public presentation.</strong> Here you change your display name, the
+            name that stands by your contributions, and write a short bio and a web address
+            for your author page. The username does not change.
+          </li>
+          <li>
             <strong>Email.</strong> Set or change your email address; the address is shown
             with its verification status (<em>verified</em> / <em>not verified</em>).
             Every change triggers a new verification email — see
@@ -1827,6 +1888,20 @@ export const manual: Record<Lang, ManualContent> = {
           <li>
             <strong>Change password.</strong> Enter your current and your new password (at
             least 12 characters). The change applies immediately at your next login.
+          </li>
+          <li>
+            <strong>API keys.</strong> A key lets your own tools work in Kollepedia over
+            MCP with your rights. Give the key a name that says where it is used and
+            choose <strong>Create key</strong>. A key can only read, unless you tick
+            <strong>The key may also write</strong>: the tool can then also create
+            concepts and save new versions in your name, where you may edit. The choice
+            is made when the key is created and cannot be changed afterwards. The key is
+            shown once only, so copy it straight away. Afterwards you see the name, the
+            first characters, whether the key reads or reads and writes, and when it was
+            last used. <strong>Revoke</strong> closes a key at once. Changing
+            your password or email address revokes all your keys, just as other devices
+            are signed out. You can hold ten keys at a time. See
+            <a href="#mcp">For developers &amp; agents</a>.
           </li>
         </ul>`
       },
@@ -1908,15 +1983,52 @@ export const manual: Record<Lang, ManualContent> = {
           same traceability as humans.
         </p>
         <p>
-          <strong>The MCP server</strong> lets AI agents (e.g. Claude) read and search the
-          concepts via the Model Context Protocol. The public endpoint
-          <code>https://kollepedia.se/mcp</code> needs no account and sees the same content
+          <strong>The MCP server</strong> lets AI agents (e.g. Claude) read, search and
+          write the concepts via the Model Context Protocol. The endpoint
+          <code>https://kollepedia.se/mcp</code> needs no account and then sees the same content
           as an anonymous visitor. The tools are <code>list_collections</code>,
           <code>get_collection</code>, <code>search_concepts</code>,
           <code>get_concept</code> and <code>get_concept_history</code>; collections without
           redistribution rights are searchable but marked as not exportable.
           <code>search_concepts</code> returns hits in the same order as the search field
-          on the site. Signed-in access with writes comes in a later step.
+          on the site. Without a key everything is read-only.
+        </p>
+        <p>
+          <strong>With a personal API key</strong> the agent reads as you: on top of what
+          is public, the organisation-internal collections where you are a member and
+          your private sandboxes. You create the key under
+          <a href="#profil">My profile</a> and send it as
+          <code>Authorization: Bearer</code>. Rights are read at every call, so an ended
+          membership or a revoked key takes effect at once. Every collection states its
+          visibility in the answer (<code>visibility</code>: <code>public</code>,
+          <code>org_private</code> or <code>private</code>). An unknown or revoked key is
+          refused with 401 instead of being read as anonymous. Super admin accounts hold
+          no keys.
+        </p>
+        <p>
+          <strong>With a key that may write</strong> the agent can also save. Three tools
+          are added: <code>create_concept</code> creates a new concept in a collection,
+          <code>revise_concept</code> saves a new version of a concept and
+          <code>synthesize_concept</code> saves a new version that weighs several
+          versions together and records every source in the history. The sources can be
+          other versions of the same concept or versions of other concepts that you may
+          read, for example the same term in another collection. The agent writes only
+          where you yourself may edit on the site, and a locked or archived collection
+          takes no changes.
+        </p>
+        <p>
+          <strong>You are the author</strong> of what the agent saves, and the version is
+          marked <em>AI-generated</em> with the model's name on the concept page, in the
+          history and in the version list. Every change becomes a new version; nothing
+          is overwritten, and an earlier version can always be brought forward again in
+          the history. New versions are saved as <em>draft</em> unless the agent
+          explicitly states <em>proposed</em>, and a change requires a note saying why,
+          which is shown in the history. If someone else has saved since the agent read
+          the concept, the change is refused, so that nobody's work is overwritten. The
+          agent saves at once when it calls the tool: you review in your AI client,
+          which normally asks before it writes, or afterwards in the history. Creating
+          collections, branching, change proposals and endorsements are done on the
+          site.
         </p>
         <p>
           The tools handle both languages. A concept in Swedish and its counterpart in
@@ -1930,6 +2042,8 @@ export const manual: Record<Lang, ManualContent> = {
           counterpart and on to, for example, Transmodel. Register the server:
         </p>
         <pre class="ui" tabindex="0" role="region" aria-label="Command line for MCP registration"><code>claude mcp add --transport http kollepedia https://kollepedia.se/mcp</code></pre>
+        <p>With a key:</p>
+        <pre class="ui" tabindex="0" role="region" aria-label="Command line for MCP registration with an API key"><code>claude mcp add --transport http kollepedia https://kollepedia.se/mcp --header "Authorization: Bearer kp_…"</code></pre>
         <p>
           <strong>The REST API</strong> lives under <code>/api/v1</code>: reading is open
           (public collections), writing requires an identity — a Bearer token from

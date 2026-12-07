@@ -3,8 +3,9 @@
 Exposes the concept graph to MCP clients (Claude Code, Claude Desktop, …) by
 reusing the SQLAlchemy session and the graph service directly — no HTTP hop,
 and writes under a handle-only "author" with no authentication. Never expose
-it beyond a developer's machine: the hosted, read-only endpoint is
-app/mcp_public.py at https://<host>/mcp.
+it beyond a developer's machine: the hosted endpoint, which reads and
+writes as the owner of a personal API key, is app/mcp_public.py at
+https://<host>/mcp.
 
 Register with:
     claude mcp add kollepedia-dev -- uv --directory <abs>/server run python mcp_server.py

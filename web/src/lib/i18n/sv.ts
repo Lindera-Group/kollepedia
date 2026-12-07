@@ -1243,6 +1243,12 @@ export const sv = {
   'apierr.fallback_unknown': 'Något gick fel. Försök igen.',
   // konto & inloggning
   'apierr.login_required': 'Du behöver vara inloggad.',
+  'apierr.display_name_too_short': 'Visningsnamnet behöver minst två tecken.',
+  'apierr.api_key_name_invalid': 'Ge nyckeln ett namn på högst {max} tecken.',
+  'apierr.api_key_scope_invalid': 'Nyckeln kan antingen läsa eller läsa och skriva.',
+  'apierr.api_key_limit': 'Du har redan {max} nycklar. Återkalla en först.',
+  'apierr.api_key_not_found': 'Nyckeln finns inte längre.',
+  'apierr.api_key_super_admin': 'Superadmin-konton har inga API-nycklar.',
   'apierr.invalid_email': 'Ogiltig e-postadress.',
   'apierr.registration_rejected': 'Registreringen kunde inte genomföras.',
   'apierr.pow_missing': 'Robotkontrollen saknas – ladda om sidan och försök igen.',

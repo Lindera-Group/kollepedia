@@ -985,6 +985,36 @@ export function adminEvents(limit = 100): Promise<AdminEventOut[]> {
   return get<AdminEventOut[]>(`/admin/events?limit=${limit}`);
 }
 
+// Personal API keys (/api-keys): the reader's own rights for their own tools.
+// The raw key is in the answer to createApiKey and nowhere else.
+
+export type ApiKeyScope = 'read' | 'write';
+
+export interface ApiKeyOut {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: ApiKeyScope;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface ApiKeyCreatedOut extends ApiKeyOut {
+  key: string;
+}
+
+export function listApiKeys(): Promise<ApiKeyOut[]> {
+  return request<ApiKeyOut[]>('GET', '/api-keys');
+}
+
+export function createApiKey(name: string, scope: ApiKeyScope): Promise<ApiKeyCreatedOut> {
+  return request<ApiKeyCreatedOut>('POST', '/api-keys', { name, scope });
+}
+
+export function revokeApiKey(id: string): Promise<void> {
+  return requestVoid('DELETE', `/api-keys/${id}`);
+}
+
 // Org suspension (super admin)
 
 export function suspendOrg(slug: string): Promise<OrgOut> {

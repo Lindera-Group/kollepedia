@@ -70,6 +70,17 @@ skillen `ui-guardrails` för varje ändring under `web/src/`. Kod och
 kodkommentarer på engelska, dokumentation på svenska, gränssnittstexter på
 både svenska och engelska.
 
+## Manualen följer sajten
+
+Varje ändring som en användare kan märka – i gränssnittet, i API:t eller i
+MCP-verktygen – speglas i manualen, `web/src/routes/manual/content.ts`, på
+både svenska och engelska och i samma commit som ändringen. Det gäller nya
+funktioner, ändrat beteende, bytta knapptexter och sådant som tas bort. Övrig
+prosa som beskriver produkten rättas i samma pass: `README.md`, `docs/`,
+hjälptexterna i `web/src/lib/help/topics.ts` och innehållet på om- och
+prissidorna (`web/src/routes/about/`, `web/src/routes/pricing/`). En ändring
+är inte klar förrän manualen stämmer med det som är byggt.
+
 ## Driftsättning
 
 Bara via GitHub Actions – aldrig rsync för hand. *Deploy to Staging* tar gren

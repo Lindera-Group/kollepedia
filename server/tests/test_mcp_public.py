@@ -16,8 +16,20 @@ from sqlalchemy.orm import sessionmaker
 from starlette.applications import Starlette
 from starlette.routing import Route
 
-from app import graph, mcp_public
-from app.models import Collection, ConceptRelation, LegacyId
+from app import api_keys, graph, mcp_public
+from app.models import (
+    ApiKey,
+    Collection,
+    Concept,
+    ConceptRelation,
+    LegacyId,
+    Organisation,
+    OrgMembership,
+    User,
+    Version,
+    VersionEdge,
+    utcnow,
+)
 from tests.test_api import _create_concept
 from tests.test_search import _age_main_branch
 
@@ -51,17 +63,22 @@ def mcp_db(engine, monkeypatch):
     )
 
 
-def _rpc(mcp_client, method: str, params: dict | None = None, rid: int = 1):
+def _post(mcp_client, method: str, params: dict | None = None, rid: int = 1, key: str = ""):
     body: dict = {"jsonrpc": "2.0", "id": rid, "method": method}
     if params is not None:
         body["params"] = params
-    resp = mcp_client.post("/mcp", headers=MCP_HEADERS, content=json.dumps(body))
+    headers = {**MCP_HEADERS, "Authorization": f"Bearer {key}"} if key else MCP_HEADERS
+    return mcp_client.post("/mcp", headers=headers, content=json.dumps(body))
+
+
+def _rpc(mcp_client, method: str, params: dict | None = None, rid: int = 1, key: str = ""):
+    resp = _post(mcp_client, method, params, rid, key)
     assert resp.status_code == 200, (resp.status_code, resp.text[:300])
     return resp.json()
 
 
-def _call(mcp_client, name: str, arguments: dict):
-    data = _rpc(mcp_client, "tools/call", {"name": name, "arguments": arguments}, rid=2)
+def _call(mcp_client, name: str, arguments: dict, key: str = ""):
+    data = _rpc(mcp_client, "tools/call", {"name": name, "arguments": arguments}, rid=2, key=key)
     result = data["result"]
     if result.get("isError"):
         return None, result["content"][0]["text"]
@@ -71,11 +88,22 @@ def _call(mcp_client, name: str, arguments: dict):
     return json.loads(result["content"][0]["text"]), None
 
 
-def test_tools_are_the_five_public_readers(mcp_client):
+def test_tools_are_the_five_readers_and_the_three_writers(mcp_client):
     data = _rpc(mcp_client, "tools/list")
-    names = sorted(t["name"] for t in data["result"]["tools"])
-    assert names == sorted(mcp_public.PUBLIC_TOOLS)
-    assert not any(n.startswith(("create", "add", "update", "delete")) for n in names)
+    tools = {t["name"]: t for t in data["result"]["tools"]}
+    assert sorted(tools) == sorted(mcp_public.READ_TOOLS + mcp_public.WRITE_TOOLS)
+    assert sorted(mcp_public.WRITE_TOOLS) == [
+        "create_concept",
+        "revise_concept",
+        "synthesize_concept",
+    ]
+    # Clients decide from the hints which calls to let through unasked.
+    for name in mcp_public.READ_TOOLS:
+        assert tools[name]["annotations"]["readOnlyHint"] is True
+    for name in mcp_public.WRITE_TOOLS:
+        assert tools[name]["annotations"]["readOnlyHint"] is False
+        assert tools[name]["annotations"]["destructiveHint"] is False
+    assert not any(n.startswith(("delete", "update", "import")) for n in tools)
 
 
 def test_search_and_read_see_only_public_collections(mcp_client, mcp_db, client, db, collection):
@@ -339,3 +367,413 @@ def test_translations_and_relations_stay_within_what_the_public_may_see(
     hits, err = _call(mcp_client, "search_concepts", {"q": "hållplats"})
     assert err is None and [h["translations"] for h in hits] == [[]]
     assert hidden["id"] not in json.dumps(detail)
+
+
+# ── With a personal API key: the holder's own reading rights ─────────────
+
+
+def _key_for(db, handle: str, scope: str = "read") -> tuple[User, str]:
+    user = db.query(User).filter(User.handle == handle).first()
+    if user is None:
+        user = User(handle=handle, display_name=handle.title())
+        db.add(user)
+        db.flush()
+    raw = api_keys.generate()
+    db.add(
+        ApiKey(
+            user_id=user.id,
+            name="test",
+            prefix=api_keys.shown_prefix(raw),
+            key_hash=api_keys.hash_key(raw),
+            scope=scope,
+        )
+    )
+    db.commit()
+    return user, raw
+
+
+def _project_room(client, db, collection):
+    """An organisation with one org-private collection holding one concept
+    that translates a public one, plus a member and an outsider with keys."""
+    org = Organisation(slug="projektet", name="Projektet", is_approved=True)
+    room = Collection(slug="projektlista", name="Projektlista")
+    db.add_all([org, room])
+    db.commit()
+    public = _create_concept(client, collection.id, form="Hållplats", definition="En plats.")
+    inner = _translation(client, room.id, public, "Project stop", "Internal wording.")
+    room.organisation_id = org.id
+    room.visibility = "org_private"
+    member, member_key = _key_for(db, "medlem")
+    _, outsider_key = _key_for(db, "utomstaende")
+    membership = OrgMembership(user_id=member.id, organisation_id=org.id, role="viewer")
+    db.add(membership)
+    db.commit()
+    return {
+        "public": public,
+        "inner": inner,
+        "member_key": member_key,
+        "outsider_key": outsider_key,
+        "membership": membership,
+    }
+
+
+def test_a_members_key_reads_the_organisations_private_collection(
+    mcp_client, mcp_db, client, db, collection
+):
+    room = _project_room(client, db, collection)
+    key, inner = room["member_key"], room["inner"]
+
+    listed, err = _call(mcp_client, "list_collections", {}, key=key)
+    assert err is None
+    by_slug = {c["slug"]: c for c in listed}
+    assert by_slug["projektlista"]["visibility"] == "org_private"
+    assert by_slug["projektlista"]["organisation"] == "Projektet"
+    assert "export_url" not in by_slug["projektlista"]
+    assert by_slug[collection.slug]["visibility"] == "public"
+
+    detail, err = _call(mcp_client, "get_collection", {"slug": "projektlista"}, key=key)
+    assert err is None and detail["concept_count"] == 1
+
+    hits, err = _call(mcp_client, "search_concepts", {"q": "project stop"}, key=key)
+    assert err is None and [h["id"] for h in hits] == [inner["id"]]
+    hits, err = _call(
+        mcp_client, "search_concepts", {"q": "stop", "collection": "projektlista"}, key=key
+    )
+    assert err is None and [h["id"] for h in hits] == [inner["id"]]
+
+    concept, err = _call(mcp_client, "get_concept", {"concept_id": inner["id"]}, key=key)
+    assert err is None and concept["definition_md"] == "Internal wording."
+    history, err = _call(mcp_client, "get_concept_history", {"concept_id": inner["id"]}, key=key)
+    assert err is None and len(history["versions"]) == 1
+
+    # The public concept now names its internal translation — to the member.
+    public, err = _call(mcp_client, "get_concept", {"concept_id": room["public"]["id"]}, key=key)
+    assert err is None and [t["id"] for t in public["translations"]] == [inner["id"]]
+
+
+def test_an_outsiders_key_and_no_key_read_only_the_public(
+    mcp_client, mcp_db, client, db, collection
+):
+    room = _project_room(client, db, collection)
+    inner = room["inner"]
+
+    for key in (room["outsider_key"], ""):
+        listed, err = _call(mcp_client, "list_collections", {}, key=key)
+        assert err is None and "projektlista" not in {c["slug"] for c in listed}
+        _, err = _call(mcp_client, "get_collection", {"slug": "projektlista"}, key=key)
+        assert err is not None and "finns inte" in err
+        hits, err = _call(mcp_client, "search_concepts", {"q": "project stop"}, key=key)
+        assert err is None and hits == []
+        hits, err = _call(
+            mcp_client, "search_concepts", {"q": "stop", "collection": "projektlista"}, key=key
+        )
+        assert err is None and hits == []
+        for tool in ("get_concept", "get_concept_history"):
+            _, err = _call(mcp_client, tool, {"concept_id": inner["id"]}, key=key)
+            assert err is not None and "finns inte" in err
+        public, err = _call(
+            mcp_client, "get_concept", {"concept_id": room["public"]["id"]}, key=key
+        )
+        assert err is None and public["translations"] == []
+        assert inner["id"] not in json.dumps(public)
+
+
+def test_rights_are_read_at_each_call_not_frozen_into_the_key(
+    mcp_client, mcp_db, client, db, collection
+):
+    room = _project_room(client, db, collection)
+    key = room["member_key"]
+    hits, _ = _call(mcp_client, "search_concepts", {"q": "project stop"}, key=key)
+    assert len(hits) == 1
+
+    room["membership"].ended_at = utcnow()
+    db.commit()
+
+    hits, err = _call(mcp_client, "search_concepts", {"q": "project stop"}, key=key)
+    assert err is None and hits == []
+
+
+def test_a_private_sandbox_is_read_by_its_creator_only(mcp_client, mcp_db, client, db):
+    owner, owner_key = _key_for(db, "skapare")
+    _, other_key = _key_for(db, "annan")
+    sandbox = Collection(slug="sandlada", name="Sandlåda")
+    db.add(sandbox)
+    db.commit()
+    concept = _create_concept(client, sandbox.id, form="Utkast", definition="Bara mitt.")
+    sandbox.visibility = "private"
+    sandbox.created_by = owner.id
+    db.commit()
+
+    mine, err = _call(mcp_client, "get_concept", {"concept_id": concept["id"]}, key=owner_key)
+    assert err is None and mine["canonical_form"] == "Utkast"
+    _, err = _call(mcp_client, "get_concept", {"concept_id": concept["id"]}, key=other_key)
+    assert err is not None and "finns inte" in err
+
+
+def test_a_bad_key_is_refused_never_downgraded_to_anonymous(
+    mcp_client, mcp_db, client, db, collection
+):
+    _create_concept(client, collection.id, form="hållplats", definition="öppen")
+    user, key = _key_for(db, "medlem")
+    call = {"name": "search_concepts", "arguments": {"q": "hållplats"}}
+
+    assert _post(mcp_client, "tools/call", call, key=key).status_code == 200
+
+    unknown = _post(mcp_client, "tools/call", call, key=api_keys.generate())
+    assert unknown.status_code == 401
+    assert unknown.headers["www-authenticate"].startswith("Bearer")
+    assert "hållplats" not in unknown.text
+    assert _post(mcp_client, "tools/list", key="inte-en-nyckel").status_code == 401
+
+    user.is_active = False
+    db.commit()
+    assert _post(mcp_client, "tools/call", call, key=key).status_code == 401
+
+    user.is_active = True
+    db.query(ApiKey).update({ApiKey.revoked_at: utcnow()})
+    db.commit()
+    assert _post(mcp_client, "tools/call", call, key=key).status_code == 401
+
+
+def test_a_call_with_a_key_stamps_its_use(mcp_client, mcp_db, db):
+    _, key = _key_for(db, "medlem")
+
+    _call(mcp_client, "list_collections", {}, key=key)
+
+    db.expire_all()
+    assert db.query(ApiKey).one().last_used_at is not None
+
+
+# ── With a key made to write: the holder's own editing rights ────────────
+
+MODEL = "claude-fable-5-2"
+
+
+def _workshop(db, role: str = "editor"):
+    """An organisation with an org-private collection, and a member of the
+    given role who holds a write key and a read key."""
+    org = Organisation(slug="verkstaden", name="Verkstaden", is_approved=True)
+    db.add(org)
+    db.flush()
+    room = Collection(
+        slug="verkstadslista",
+        name="Verkstadslista",
+        organisation_id=org.id,
+        visibility="org_private",
+        edit_policy="org",
+    )
+    db.add(room)
+    member, write_key = _key_for(db, "skribent", scope="write")
+    _, read_key = _key_for(db, "skribent")
+    db.add(OrgMembership(user_id=member.id, organisation_id=org.id, role=role))
+    db.commit()
+    return {"org": org, "room": room, "member": member, "write": write_key, "read": read_key}
+
+
+def _new_concept(mcp_client, key: str, **overrides):
+    arguments = {
+        "collection": "verkstadslista",
+        "canonical_form": "Kombinerad resa",
+        "definition_md": "En resa med flera färdsätt.",
+        "model": MODEL,
+        **overrides,
+    }
+    return _call(mcp_client, "create_concept", arguments, key=key)
+
+
+def test_a_write_key_creates_a_concept_marked_as_written_by_a_model(mcp_client, mcp_db, db):
+    shop = _workshop(db)
+
+    made, err = _new_concept(mcp_client, shop["write"], note="Första utkastet.", tags=["resa"])
+
+    assert err is None
+    assert made["canonical_form"] == "Kombinerad resa" and made["status"] == "draft"
+    assert made["collection_slug"] == "verkstadslista"
+    assert made["provenance"] == {"kind": "llm", "model": MODEL, "via": "mcp"}
+    assert made["author"] == "Skribent"
+    assert made["url"].endswith(f"/concepts/{made['concept_id']}")
+
+    version = db.get(Version, made["version_id"])
+    assert version.created_by == shop["member"].id
+    assert version.provenance == {"kind": "llm", "model": MODEL, "via": "mcp"}
+    assert (version.definition_md, version.tags, version.note) == (
+        "En resa med flera färdsätt.",
+        ["resa"],
+        "Första utkastet.",
+    )
+    assert db.get(Concept, made["concept_id"]).created_by == shop["member"].id
+
+    # What was written reads back, with the version to base the next edit on.
+    read, err = _call(
+        mcp_client, "get_concept", {"concept_id": made["concept_id"]}, key=shop["read"]
+    )
+    assert err is None and read["version_id"] == made["version_id"]
+    history, _ = _call(
+        mcp_client, "get_concept_history", {"concept_id": made["concept_id"]}, key=shop["read"]
+    )
+    assert history["versions"][0]["provenance"]["kind"] == "llm"
+
+
+def test_writing_needs_a_key_made_to_write(mcp_client, mcp_db, db):
+    shop = _workshop(db)
+
+    _, err = _new_concept(mcp_client, "")
+    assert err is not None and "API-nyckel" in err
+    _, err = _new_concept(mcp_client, shop["read"])
+    assert err is not None and "skrivrätt" in err
+
+    assert db.query(Concept).count() == 0
+
+
+def test_a_write_key_writes_only_where_its_owner_may_edit(
+    mcp_client, mcp_db, client, db, collection
+):
+    shop = _workshop(db, role="viewer")
+    _, outsider = _key_for(db, "utomstaende", scope="write")
+
+    # A reader in the organisation sees the collection but may not edit it.
+    _, err = _new_concept(mcp_client, shop["write"])
+    assert err is not None and "collection_edit_forbidden" in err
+    # To an outsider the collection does not exist.
+    _, err = _new_concept(mcp_client, outsider)
+    assert err is not None and "finns inte" in err
+    assert db.query(Concept).count() == 0
+
+    # A locked collection takes no revisions from a member who is not admin.
+    membership = db.query(OrgMembership).filter_by(user_id=shop["member"].id).one()
+    membership.role = "editor"
+    db.commit()
+    made, err = _new_concept(mcp_client, shop["write"])
+    assert err is None
+    shop["room"].is_locked = True
+    db.commit()
+    _, err = _call(
+        mcp_client,
+        "revise_concept",
+        {
+            "concept_id": made["concept_id"],
+            "base_version_id": made["version_id"],
+            "canonical_form": "Kombinerad resa",
+            "definition_md": "Ändrad.",
+            "note": "Försök.",
+            "model": MODEL,
+        },
+        key=shop["write"],
+    )
+    assert err is not None and "collection_locked" in err
+    assert db.query(Version).count() == 1
+
+
+def test_revising_moves_the_head_and_refuses_a_stale_base(mcp_client, mcp_db, db):
+    shop = _workshop(db)
+    made, _ = _new_concept(mcp_client, shop["write"], tags=["resa"])
+    revision = {
+        "concept_id": made["concept_id"],
+        "base_version_id": made["version_id"],
+        "canonical_form": "Kombinerad resa",
+        "definition_md": "En resa där flera färdsätt ingår i samma erbjudande.",
+        "note": "Skärpt avgränsning.",
+        "model": MODEL,
+        "status": "proposed",
+    }
+
+    revised, err = _call(mcp_client, "revise_concept", revision, key=shop["write"])
+
+    assert err is None and revised["status"] == "proposed"
+    head = graph.head_of(db, db.get(Concept, made["concept_id"]))
+    assert head.id == revised["version_id"] and head.tags == ["resa"]
+    assert head.provenance["kind"] == "llm" and head.note == "Skärpt avgränsning."
+    edge = db.query(VersionEdge).filter_by(child_id=head.id).one()
+    assert (edge.parent_id, edge.edge_type) == (made["version_id"], "revised_from")
+
+    # The same base again: someone has moved the concept on since it was read.
+    _, err = _call(mcp_client, "revise_concept", revision, key=shop["write"])
+    assert err is not None and "base_not_head" in err and "get_concept" in err
+    assert db.query(Version).count() == 2
+
+    # A revision says why, and names the model that wrote it.
+    current = {**revision, "base_version_id": revised["version_id"]}
+    for broken in ({"note": " "}, {"model": ""}, {"canonical_form": "  "}, {"status": "endorsed"}):
+        _, err = _call(mcp_client, "revise_concept", {**current, **broken}, key=shop["write"])
+        assert err is not None, broken
+    assert db.query(Version).count() == 2
+
+
+def test_synthesis_records_every_source_the_writer_may_read(
+    mcp_client, mcp_db, client, db, collection
+):
+    shop = _workshop(db)
+    made, _ = _new_concept(mcp_client, shop["write"])
+    public = _create_concept(client, collection.id, form="Resa", definition="En förflyttning.")
+    hidden_room = Collection(slug="annans-lista", name="Annans lista")
+    db.add(hidden_room)
+    db.commit()
+    hidden = _create_concept(client, hidden_room.id, form="Hemlig", definition="Intern.")
+    hidden_room.visibility = "org_private"
+    db.commit()
+    synthesis = {
+        "concept_id": made["concept_id"],
+        "base_version_id": made["version_id"],
+        "source_version_ids": [public["head"]["id"]],
+        "canonical_form": "Kombinerad resa",
+        "definition_md": "En förflyttning med flera färdsätt.",
+        "note": "Sammanvägd med Testsamlingens definition av resa.",
+        "model": MODEL,
+    }
+
+    # A source the writer may not read is answered like one that does not exist.
+    _, err = _call(
+        mcp_client,
+        "synthesize_concept",
+        {**synthesis, "source_version_ids": [public["head"]["id"], hidden["head"]["id"]]},
+        key=shop["write"],
+    )
+    assert err is not None and "finns inte" in err
+    _, err = _call(
+        mcp_client,
+        "synthesize_concept",
+        {**synthesis, "source_version_ids": [made["version_id"]]},
+        key=shop["write"],
+    )
+    assert err is not None and "source_version_ids" in err
+    assert db.query(Version).filter_by(concept_id=made["concept_id"]).count() == 1
+
+    merged, err = _call(mcp_client, "synthesize_concept", synthesis, key=shop["write"])
+
+    assert err is None
+    edges = (
+        db.query(VersionEdge)
+        .filter_by(child_id=merged["version_id"])
+        .order_by(VersionEdge.ordinal)
+        .all()
+    )
+    assert [(e.parent_id, e.edge_type) for e in edges] == [
+        (made["version_id"], "synthesized_from"),
+        (public["head"]["id"], "synthesized_from"),
+    ]
+    assert db.get(Version, merged["version_id"]).provenance["kind"] == "llm"
+
+
+def test_a_new_concept_can_be_the_translation_of_another(
+    mcp_client, mcp_db, client, db, collection
+):
+    shop = _workshop(db)
+    made, _ = _new_concept(mcp_client, shop["write"])
+
+    english, err = _new_concept(
+        mcp_client,
+        shop["write"],
+        canonical_form="Combined journey",
+        definition_md="A journey using several modes.",
+        language="en",
+        translation_of=made["concept_id"],
+    )
+
+    assert err is None and english["language"] == "en"
+    read, _ = _call(
+        mcp_client, "get_concept", {"concept_id": made["concept_id"]}, key=shop["read"]
+    )
+    assert [t["id"] for t in read["translations"]] == [english["concept_id"]]
+
+    _, err = _new_concept(mcp_client, shop["write"], language="de")
+    assert err is not None and "language" in err

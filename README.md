@@ -20,7 +20,7 @@ KOMIMP-projektet till i dag – finns på [kollepedia.se/about](https://kolleped
 
 ```
 server/          FastAPI + SQLAlchemy (SQLite som standard, förberett för Postgres)
-├── app/         modeller, graftjänst, API-routrar, realtidsrelä, publik MCP-server
+├── app/         modeller, graftjänst, API-routrar, realtidsrelä, MCP-server
 ├── scripts/     migreringar (körs vid containerstart), import, backup/återställning
 └── tests/       graf-invarianter och API-tester (pytest)
 web/             SvelteKit (Svelte 5, SSR via adapter-node)
@@ -72,22 +72,36 @@ i dag gäller det AI-stödet (`FEATURE_AI`, standard av). Se `docs/DRIFT.md`.
 
 ## MCP
 
-Kollepedia talar Model Context Protocol. Den hostade ändpunkten är publik och
-skrivskyddad – samma synlighet som en anonym besökare, inget konto behövs:
+Kollepedia talar Model Context Protocol. Utan konto är den hostade ändpunkten
+skrivskyddad och ser samma innehåll som en anonym besökare:
 
 ```
 claude mcp add --transport http kollepedia https://kollepedia.se/mcp
 ```
 
-Verktygen är `list_collections`, `get_collection`, `search_concepts`,
+Med en personlig API-nyckel, som skapas under Min profil på sajten, läser
+verktygen som nyckelns ägare: även organisationsinterna samlingar där ägaren
+är medlem och ägarens privata sandlådor.
+
+```
+claude mcp add --transport http kollepedia https://kollepedia.se/mcp --header "Authorization: Bearer kp_…"
+```
+
+En nyckel som skapas med skrivrätt får dessutom skriva där ägaren får
+redigera: `create_concept`, `revise_concept` och `synthesize_concept`. Ägaren
+står som upphovsperson, och versionen märks i proveniensen som skriven av en
+modell, med modellens namn. Varje skrivning blir en ny version; inget skrivs
+över.
+
+Läsverktygen är `list_collections`, `get_collection`, `search_concepts`,
 `get_concept` och `get_concept_history`. Samlingar vars licens inte tillåter
 vidarespridning är sökbara men inte exporterbara, och verktygen säger det.
 `search_concepts` ger träffarna i samma ordning som sökfältet på sajten.
 Verktygen hanterar båda språken: ett begrepp och dess motsvarighet på det
 andra språket är länkade som översättningar, som följer med i sökträffarna
 och i `get_concept`, och `search_concepts` kan begränsas med `language`.
-Inloggad åtkomst (skrivningar, privata samlingar) med personliga API-nycklar
-är nästa steg. Implementationen är `server/app/mcp_public.py`;
+Implementationen är
+`server/app/mcp_public.py` (nycklarna i `server/app/api_keys.py`);
 `server/mcp_server.py` är en stdio-variant för lokal utveckling.
 
 ## Driftsättning

@@ -188,3 +188,148 @@ def test_account_shows_links_sessions_and_mail_without_secrets(db) -> None:
         assert "finns inte" in str(exc)
     else:
         raise AssertionError("expected SystemExit for an unknown handle")
+
+
+def test_create_org_is_approved_ownerless_and_idempotent(db) -> None:
+    ops = _ops()
+
+    made = ops.create_org(db, slug=" Projekt-Ett ", name=" Projekt Ett ")
+
+    org = db.scalar(select(Organisation).where(Organisation.slug == "projekt-ett"))
+    assert org is not None and made["created"] is True
+    assert org.name == "Projekt Ett"
+    assert org.is_approved is True and org.is_suspended is False
+    assert org.owner_user_id is None and org.org_type is None
+    assert db.scalars(select(OrgMembership)).all() == []
+
+    again = ops.create_org(db, slug="projekt-ett", name="Projekt Ett")
+    assert again["created"] is False
+    assert len(db.scalars(select(Organisation)).all()) == 1
+
+
+def test_create_org_refuses_what_the_app_refuses(db) -> None:
+    ops = _ops()
+    _org(db)
+
+    for kwargs, needle in (
+        ({"slug": "Två ord", "name": "Två ord"}, "Ogiltig slug"),
+        ({"slug": "svensk-kollektivtrafik", "name": "Något annat"}, "tillhör redan"),
+        ({"slug": "annan-slug", "name": "Svensk Kollektivtrafik"}, "finns redan"),
+        ({"slug": "ny", "name": "Ny", "org_type": "klubb"}, "Ogiltig typ"),
+    ):
+        try:
+            ops.create_org(db, **kwargs)
+        except SystemExit as exc:
+            assert needle in str(exc)
+        else:
+            raise AssertionError(f"expected SystemExit for {kwargs}")
+    assert len(db.scalars(select(Organisation)).all()) == 1
+
+
+def test_add_member_attaches_changes_role_and_issues_no_link(db) -> None:
+    ops = _ops()
+    org = _org(db)
+    user = User(handle="anna", display_name="Anna", password_hash="x", review_status="approved")
+    db.add(user)
+    db.commit()
+
+    first = ops.add_member(db, handle="Anna", org_slug=org.slug, role="editor")
+    assert first == {
+        "handle": "anna",
+        "org": org.slug,
+        "role": "editor",
+        "kind": "member",
+        "membership_created": True,
+    }
+    second = ops.add_member(db, handle="anna", org_slug=org.slug, role="admin")
+    assert second["membership_created"] is False
+
+    rows = db.scalars(select(OrgMembership).where(OrgMembership.user_id == user.id)).all()
+    assert [(m.role, m.kind, m.ended_at) for m in rows] == [("admin", "member", None)]
+    assert db.scalars(select(ResetToken)).all() == []
+
+
+def test_add_member_as_guest_sets_the_kind_and_keeps_the_guest_rules(db) -> None:
+    ops = _ops()
+    org = _org(db)
+    anna = User(handle="anna", display_name="Anna", password_hash="x", review_status="approved")
+    owner = User(handle="olle", display_name="Olle", password_hash="x", review_status="approved")
+    db.add_all([anna, owner])
+    db.flush()
+    org.owner_user_id = owner.id
+    db.commit()
+
+    added = ops.add_member(db, handle="anna", org_slug=org.slug, role="editor", kind="guest")
+    assert (added["kind"], added["membership_created"]) == ("guest", True)
+    # Stating the kind again changes an existing membership, like the role.
+    again = ops.add_member(db, handle="anna", org_slug=org.slug, role="viewer", kind="member")
+    assert again["membership_created"] is False
+    rows = db.scalars(select(OrgMembership).where(OrgMembership.user_id == anna.id)).all()
+    assert [(m.role, m.kind) for m in rows] == [("viewer", "member")]
+
+    for kwargs in (
+        {"handle": "anna", "role": "admin", "kind": "guest"},  # a guest is never admin
+        {"handle": "olle", "role": "editor", "kind": "guest"},  # nor the owner
+        {"handle": "anna", "role": "editor", "kind": "visitor"},
+    ):
+        try:
+            ops.add_member(db, org_slug=org.slug, **kwargs)
+        except SystemExit:
+            db.rollback()
+        else:
+            raise AssertionError(f"expected SystemExit for {kwargs}")
+    rows = db.scalars(select(OrgMembership).where(OrgMembership.user_id == anna.id)).all()
+    assert [(m.role, m.kind) for m in rows] == [("viewer", "member")]
+    assert db.scalars(select(OrgMembership).where(OrgMembership.user_id == owner.id)).all() == []
+
+
+def test_add_member_reinvites_after_an_ended_membership(db) -> None:
+    ops = _ops()
+    org = _org(db)
+    user = User(handle="anna", display_name="Anna", password_hash="x", review_status="approved")
+    db.add(user)
+    db.flush()
+    db.add(
+        OrgMembership(user_id=user.id, organisation_id=org.id, role="viewer", ended_at=utcnow())
+    )
+    db.commit()
+
+    added = ops.add_member(db, handle="anna", org_slug=org.slug, role="editor")
+
+    assert added["membership_created"] is True
+    rows = db.scalars(
+        select(OrgMembership)
+        .where(OrgMembership.user_id == user.id)
+        .order_by(OrgMembership.created_at)
+    ).all()
+    assert [(m.role, m.ended_at is None) for m in rows] == [("viewer", False), ("editor", True)]
+
+
+def test_memberships_are_never_given_to_super_admins(db) -> None:
+    ops = _ops()
+    org = _org(db)
+    db.add(
+        User(
+            handle="root",
+            display_name="Root",
+            email="root@example.org",
+            password_hash="x",
+            is_super_admin=True,
+        )
+    )
+    db.commit()
+
+    for attempt in (
+        lambda: ops.add_member(db, handle="root", org_slug=org.slug, role="admin"),
+        lambda: ops.provision_user(
+            db, display_name="Root", email="root@example.org", org_slug=org.slug
+        ),
+    ):
+        try:
+            attempt()
+        except SystemExit as exc:
+            assert "superadmin" in str(exc)
+        else:
+            raise AssertionError("expected SystemExit")
+        db.rollback()
+    assert db.scalars(select(OrgMembership)).all() == []

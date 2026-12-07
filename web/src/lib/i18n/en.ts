@@ -1235,6 +1235,12 @@ export const en: Record<TranslationKey, string> = {
   'apierr.fallback_unknown': 'Something went wrong. Please try again.',
   // account & sign-in
   'apierr.login_required': 'You need to be signed in.',
+  'apierr.display_name_too_short': 'The display name needs at least two characters.',
+  'apierr.api_key_name_invalid': 'Give the key a name of at most {max} characters.',
+  'apierr.api_key_scope_invalid': 'A key either reads or reads and writes.',
+  'apierr.api_key_limit': 'You already have {max} keys. Revoke one first.',
+  'apierr.api_key_not_found': 'The key no longer exists.',
+  'apierr.api_key_super_admin': 'Super admin accounts hold no API keys.',
   'apierr.invalid_email': 'Invalid email address.',
   'apierr.registration_rejected': 'The registration could not be completed.',
   'apierr.pow_missing': 'The robot check is missing — reload the page and try again.',

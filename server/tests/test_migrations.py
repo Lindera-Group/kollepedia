@@ -126,3 +126,30 @@ def test_migration_019_is_a_no_op_without_exactly_one_target(tmp_path: Path) -> 
     )
     assert mig.migrate(ambiguous) == {"targets": 2, "created": 0}
     assert _aliases(ambiguous) == {}
+
+
+def test_migration_020_gives_existing_keys_the_read_scope(tmp_path: Path) -> None:
+    mig = _load("migrate_020_api_key_scope")
+    path = tmp_path / "kollepedia.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE api_keys (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+    con.execute("INSERT INTO api_keys VALUES ('k1', 'Min assistent')")
+    con.commit()
+    con.close()
+
+    assert mig.migrate(path) == "added"
+    assert mig.migrate(path) == "already there"
+
+    con = sqlite3.connect(path)
+    try:
+        assert con.execute("SELECT id, scope FROM api_keys").fetchall() == [("k1", "read")]
+    finally:
+        con.close()
+
+
+def test_migration_020_is_a_no_op_before_the_table_exists(tmp_path: Path) -> None:
+    mig = _load("migrate_020_api_key_scope")
+    path = tmp_path / "kollepedia.db"
+    sqlite3.connect(path).close()
+
+    assert mig.migrate(path) == "no api_keys table yet"

@@ -15,6 +15,7 @@ from .models import Base
 from .routers import (
     admin_users,
     ai,
+    api_keys,
     auth,
     authors_admin,
     collab,
@@ -54,7 +55,7 @@ API_PREFIX = "/api/v1"
 app = FastAPI(
     title="Kollepedia NG",
     description="Versioned, provenance-first terminology for public transport.",
-    version="0.8.6",
+    version="0.9.0",
     lifespan=lifespan,
     # The OpenAPI schema and the interactive docs live under the API prefix so
     # they pass through the same-origin /api proxy in web/src/hooks.server.ts
@@ -122,7 +123,8 @@ app.include_router(orgs.router, prefix=API_PREFIX)
 app.include_router(imports.router, prefix=API_PREFIX)
 app.include_router(authors_admin.router, prefix=API_PREFIX)
 
-# Public, read-only MCP over Streamable HTTP (app/mcp_public.py). Traefik
+# Read-only MCP over Streamable HTTP (app/mcp_public.py): public without a
+# key, the holder's own reading rights with a personal API key. Traefik
 # routes /mcp straight to this service, like /ws — the SSR proxy only carries
 # /api and /health. An exact Route, not a Mount: a Mount answers /mcp with a
 # redirect to /mcp/, which MCP clients do not follow.
@@ -130,6 +132,7 @@ app.router.routes.append(
     Route("/mcp", endpoint=mcp_public.asgi, methods=["GET", "POST", "DELETE"])
 )
 app.include_router(admin_users.router, prefix=API_PREFIX)
+app.include_router(api_keys.router, prefix=API_PREFIX)
 app.include_router(proposals.router, prefix=API_PREFIX)
 app.include_router(collab.router, prefix=API_PREFIX)
 app.include_router(prompts.router, prefix=API_PREFIX)

@@ -5,6 +5,26 @@ den första releasen när betan är över. Noterna här speglar GitHub-releasern
 Prototypen v1 (0.5.0–0.10.0, 2024–2026) har sin egen logg i Linderå Groups
 arbetsrepo.
 
+## ng-v0.9.0 – 2026-12-07
+
+Personliga API-nycklar ger MCP-servern dina egna rättigheter. En nyckel läser det du får läsa som inloggad, och en nyckel med skrivrätt sparar begrepp och nya versioner i ditt namn, märkta som AI-genererade.
+
+### Innehåll
+- **Personliga API-nycklar på profilsidan.** Under Min profil skapar du nycklar för dina egna verktyg, till exempel en AI-assistent. Nyckeln visas en enda gång, tillsammans med ett färdigt kommando för Claude Code. Efteråt syns namnet, de första tecknen, vad nyckeln får göra och när den senast användes. Du kan ha tio nycklar samtidigt och återkalla var och en för sig.
+- **MCP läser som nyckelns ägare.** Med `Authorization: Bearer kp_…` ser verktygen även organisationsinterna samlingar där ägaren är medlem och ägarens privata sandlådor. Varje samling anger sin synlighet (`visibility`). Rättigheterna läses av vid varje anrop, så ett avslutat medlemskap eller en återkallad nyckel gäller direkt. Utan nyckel fungerar allt som förut.
+- **En nyckel med skrivrätt sparar över MCP.** Den som kryssar i *Nyckeln får också skriva* när nyckeln skapas får tre verktyg till: `create_concept` skapar ett begrepp, `revise_concept` sparar en ny version och `synthesize_concept` sparar en version som väger samman flera versioner och antecknar varje källa i historiken. Källorna kan vara versioner av andra begrepp som läsaren får se, till exempel samma term i en annan samling. Nyckeln skriver bara där ägaren får redigera på sajten; låsta och arkiverade samlingar tar inte emot något.
+- **Ägaren är upphovsperson, och versionen märks som skriven av en modell.** Proveniensen är `{"kind": "llm", "model": …, "via": "mcp"}` med modellen som klienten uppger, så versionen visas som *AI-genererad* med modellnamn på begreppssidan, i historiken och i versionslistan.
+- **Inget skrivs över.** Varje skrivning blir en ny version. En revision eller syntes utgår från den version som lästes (`version_id` i `get_concept`) och nekas om någon annan har sparat sedan dess. Nya versioner är utkast om inget annat anges, och en ändring kräver en motivering som visas i historiken.
+- **Verktygen anger om de läser eller skriver** (`readOnlyHint`), så att klienten kan fråga sin användare före en skrivning. `get_concept_history` anger varje versions proveniens.
+- **En okänd eller återkallad nyckel nekas med 401** i stället för att läsas som anonym. Byte eller återställning av lösenord, byte av e-postadress och avstängning av kontot återkallar alla kontots nycklar tillsammans med sessionerna. Superadmin-konton har inga nycklar.
+- **Visningsnamnet kan ändras på profilsidan**, under Offentlig presentation.
+- **Manualen** beskriver nycklarna och skrivningen över MCP, på svenska och engelska. README, arkitektur och vision säger samma sak.
+
+### Drift
+- **Ny tabell `api_keys`** skapas vid start. Migrering 020 lägger till kolumnen `scope` där tabellen redan finns och gör ingenting annars. Inga nya miljövariabler.
+- **Nycklarna gäller bara `/mcp`**, inte REST-API:t, och lagras som SHA-256-hash.
+- **`server/scripts/ops.py` har åtgärderna `create-org` och `add-member`:** en godkänd organisation utan ägare, för den som redan äger en annan organisation, och ett befintligt konto in i en organisation som medlem eller gäst, utan mejl och utan länk.
+
 ## ng-v0.8.6 – 2026-11-21
 
 MCP-verktygen hanterar båda språken: sökträffar och begrepp visar sina översättningar, och sökningen kan begränsas till ett språk. Begreppssidan namnger inte längre begrepp i samlingar som läsaren inte får se.

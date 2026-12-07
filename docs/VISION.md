@@ -161,8 +161,10 @@ som gäller för en viss samling står på dess sida.
 FastAPI och SQLAlchemy på servern, SvelteKit på webben, SQLite som standard
 med modellen förberedd för Postgres. Två containrar bakom en reverse proxy,
 allt miljöspecifikt i miljövariabler, Docker Compose som leveransform för
-självhostning. En publik MCP-server och ett dokumenterat REST-API är
-förstaklassytor.
+självhostning. En MCP-server och ett dokumenterat REST-API är
+förstaklassytor. MCP-servern är publik utan konto; med en personlig API-nyckel
+läser den med ägarens rättigheter, och en nyckel med skrivrätt sparar nya
+versioner i ägarens namn, märkta som skrivna av en modell.
 
 ## Licens
 
@@ -174,7 +176,7 @@ privata rum, drift och support. Innehållet har egna licenser per samling.
 
 ## Det som återstår
 
-Inloggad MCP-åtkomst med personliga API-nycklar, AI-funktionerna i skarp drift,
+AI-funktionerna i skarp drift,
 ett serverläge för institutionella nycklar, kontinuerlig replikering av
 databasen och Postgres i drift. Medvetet uppskjutet: fullständig
 trevägssammanslagning bortom syntes, mobilappar och automatisk

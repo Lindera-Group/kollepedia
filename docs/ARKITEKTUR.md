@@ -117,10 +117,48 @@ blir som alltid en version.
 ## MCP
 
 `app/mcp_public.py` monterar en MCP-server över Streamable HTTP på `/mcp` i
-samma process som API:et, med samma synlighetsregel som en anonym besökare:
-`list_collections`, `get_collection`, `search_concepts`, `get_concept`,
-`get_concept_history`. `mcp_server.py` i serverroten är en stdio-variant för
-lokal utveckling.
+samma process som API:et. Läsverktygen är `list_collections`,
+`get_collection`, `search_concepts`, `get_concept` och `get_concept_history`;
+skrivverktygen är `create_concept`, `revise_concept` och
+`synthesize_concept`. Varje verktyg anger om det läser eller skriver
+(`readOnlyHint`), så att klienten kan fråga sin användare före en skrivning.
+`mcp_server.py` i serverroten är en stdio-variant för lokal utveckling.
+
+Vem som läser avgörs per anrop. Utan `Authorization`-rubrik är läsaren
+anonym och ser de publika samlingarna. Med en personlig API-nyckel
+(`Authorization: Bearer kp_…`) är läsaren nyckelns ägare, och verktygen
+frågar samma synlighetsregel som sajten (`visible_collection_criterion`,
+`can_view_collection`) för den användaren: organisationsinterna samlingar
+där ägaren är aktiv medlem och ägarens privata sandlådor kommer med. Ett
+begrepp som läsaren inte får se besvaras som ett som inte finns.
+
+Nycklarna (`app/api_keys.py`, tabellen `api_keys`, ändpunkterna under
+`/api/v1/api-keys`) skapas och återkallas av ägaren på profilsidan. Nyckeln
+är 32 slumpade byte med prefixet `kp_`, visas en gång och lagras bara som
+SHA-256-hash tillsammans med sina första tecken. En nyckel bär inga egna
+rättigheter: de räknas ut ur ägarens konto och medlemskap vid varje anrop.
+Det enda nyckeln själv avgör är sin räckvidd (`scope`), som väljs när den
+skapas och sedan inte ändras: `read` läser, `write` får också använda
+skrivverktygen.
+Återkallade nycklar stämplas och ligger kvar. En nyckel räknas som en
+inloggad enhet: byte eller återställning av lösenord, byte av e-postadress
+och avstängning av kontot återkallar alla kontots nycklar tillsammans med
+sessionerna. Superadmin-konton har inga nycklar. Grinden `KeyGate` framför transporten nekar en okänd eller
+återkallad nyckel med 401 i stället för att läsa anropet som anonymt, och
+stämplar nyckelns senaste användning högst var tionde minut.
+
+Skrivverktygen går genom samma graftjänst (`graph.create_concept`,
+`graph.add_version`) och samma skrivvakt (`ensure_write_allowed`) som sajtens
+API, så en nyckel skriver exakt där ägaren får redigera, och låsta eller
+arkiverade samlingar tar inte emot något. Skrivning över MCP är aldrig anonym,
+oavsett samlingens redigeringspolicy. Upphovsperson (`created_by`) är nyckelns
+ägare, och proveniensen är alltid `{"kind": "llm", "model": …, "via": "mcp"}`
+med modellen som klienten uppger. `revise_concept` och `synthesize_concept`
+kräver basversionen som klienten läste (`version_id` i `get_concept`) och
+nekas om huvudet har flyttats sedan dess. En syntes antecknar sina källor som
+`synthesized_from`-kanter; en källa som läsaren inte får se besvaras som en
+som inte finns. Status är `draft` eller `proposed`; övriga statusar,
+grenar, ändringsförslag, fastställanden och samlingar hanteras på sajten.
 
 Språk: ett begrepp har ett språk, och samma begrepp på ett annat språk är ett
 eget begrepp som är länkat med en `translated_from`-kant. `graph.translations_of`
