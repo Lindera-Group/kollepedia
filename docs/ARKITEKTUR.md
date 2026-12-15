@@ -93,7 +93,9 @@ Bas `/api/v1`, dokumenterat på `/api/v1/docs`. Läsning av publika samlingar ä
 - **Samlingar och listor.** Skapa, ändra, låsa, arkivera; import per samling
   (CSV/XLSX, torrkörning); export av samlingar och listor som CSV, Markdown,
   JSON-LD, SKOS (Turtle) och TBX – spärrad för samlingar utan
-  vidarespridningsrätt.
+  vidarespridningsrätt. CSV-filerna (exporten och importmallen) är UTF-8
+  och inleds med en BOM, så att Excel läser å, ä och ö rätt; importen tar
+  emot filer både med och utan.
 - **Organisationer.** Skapa, godkänna, medlemmar och roller, avstängning.
 - **Administration.** Användare, granskning, aktiveringslänkar för importerade
   upphovspersoner, utkorg för e-post, händelselogg.

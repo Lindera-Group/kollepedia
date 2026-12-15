@@ -5,6 +5,17 @@ den första releasen när betan är över. Noterna här speglar GitHub-releasern
 Prototypen v1 (0.5.0–0.10.0, 2024–2026) har sin egen logg i Linderå Groups
 arbetsrepo.
 
+## ng-v0.9.1 – 2026-12-15
+
+CSV-exporten öppnas rätt i Excel: å, ä och ö visas som de ska.
+
+### Rättat
+- **CSV-exporten inleds med en BOM.** Excel på Windows läser en CSV-fil som Windows-1252 om den inte börjar med en byte order mark, så en exporterad samling visade *angöring* som *angÃ¶ring*. Exporten av samlingar och listor börjar nu med en BOM, och Excel läser filen som UTF-8. Innehållet är oförändrat.
+- **Importmallen har samma rättning**, så att exempelraden visas rätt när mallen öppnas i Excel. Importen tar som förut emot filer både med och utan BOM.
+
+### Drift
+- Ingen migrering och inga nya miljövariabler.
+
 ## ng-v0.9.0 – 2026-12-07
 
 Personliga API-nycklar ger MCP-servern dina egna rättigheter. En nyckel läser det du får läsa som inloggad, och en nyckel med skrivrätt sparar begrepp och nya versioner i ditt namn, märkta som AI-genererade.

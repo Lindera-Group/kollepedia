@@ -300,8 +300,16 @@ def _ttl_escape(text: str) -> str:
     )
 
 
+# A CSV file says nothing about its own encoding, and Excel on Windows reads
+# one as Windows-1252 unless it opens with a byte order mark: without it
+# "hållplats" comes out as "hÃ¥llplats". Every CSV handed out as a file
+# starts with this; readers that know UTF-8 skip it.
+UTF8_BOM = "\ufeff"
+
+
 def _to_csv(bundle: ExportBundle) -> str:
     buffer = io.StringIO()
+    buffer.write(UTF8_BOM)
     writer = csv.writer(buffer)
     writer.writerow(
         [

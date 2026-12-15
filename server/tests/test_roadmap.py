@@ -125,9 +125,14 @@ def test_collection_export_csv(client, collection):
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/csv")
     assert 'filename="testsamling.csv"' in resp.headers["content-disposition"]
-    lines = resp.text.splitlines()
+    # Excel reads a CSV as UTF-8 only when it opens with a byte order mark;
+    # without one "hållplats" comes out as "hÃ¥llplats" on Windows.
+    assert resp.content.startswith(b"\xef\xbb\xbf")
+    assert resp.content.count(b"\xef\xbb\xbf") == 1
+    text = resp.content.decode("utf-8-sig")
+    lines = text.splitlines()
     assert lines[0].startswith("canonical_form,language,definition,status,tags,collection")
-    assert "hållplats" in resp.text
+    assert "hållplats" in text
     assert "Infrastruktur;Drift" in resp.text
     assert "Martin" in resp.text
 

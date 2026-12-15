@@ -73,10 +73,16 @@ def test_import_template_csv(client, collection):
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/csv")
     assert 'filename="testsamling-import-mall.csv"' in resp.headers["content-disposition"]
-    reader = csv.reader(io.StringIO(resp.text))
+    # Excel reads a CSV as UTF-8 only when it opens with a byte order mark;
+    # without one "hållplats" comes out as "hÃ¥llplats" on Windows.
+    assert resp.content.startswith(b"\xef\xbb\xbf")
+    reader = csv.reader(io.StringIO(resp.content.decode("utf-8-sig")))
     header, example = next(reader), next(reader)
     assert header == COLUMNS
     assert example[0] == "hållplats"
+    # The template, filled in and sent back as it is, imports.
+    back = _post_file(client, resp.content, dry_run=True, filename="mall.csv")
+    assert back.status_code == 200, back.text
     assert client.get(f"{BASE}/import/template", params={"format": "xlsx"}).status_code == 422
 
 

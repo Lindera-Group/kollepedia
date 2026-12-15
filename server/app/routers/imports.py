@@ -53,6 +53,7 @@ from ..models import (
     Version,
     VersionEdge,
 )
+from .exports import UTF8_BOM
 
 router = APIRouter(tags=["imports"])
 
@@ -677,6 +678,7 @@ def import_template(
             format=format,
         )
     buffer = io.StringIO()
+    buffer.write(UTF8_BOM)  # so that Excel reads the template as UTF-8
     writer = csv.writer(buffer)
     writer.writerow(COLUMNS)
     writer.writerow(TEMPLATE_EXAMPLE)
